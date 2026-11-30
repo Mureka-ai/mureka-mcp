@@ -1,388 +1,340 @@
-# api.py
+"""Local stdio tools for the Mureka API."""
+
 import os
-import sys
-import time
-import httpx
-import requests
+import re
+import sqlite3
+import tempfile
 from pathlib import Path
-from datetime import datetime
-from typing import Iterator, Union
-from urllib.parse import urlparse
+from typing import Annotated, Any, Literal
+from urllib.parse import unquote, urlsplit
+
+import httpx
 from mcp.server.fastmcp import FastMCP
-from mcp.types import TextContent
+from mcp.types import CallToolResult, TextContent
+from pydantic import Field
 
-mcp = FastMCP("Mureka")
-# setup API key，for calling mureka API，please refer to the method for obtaining：https://platform.mureka.ai/apiKeys
-# os.environ["MUREKA_API_KEY"] = "<MUREKA_API_KEY>"
-api_key = os.getenv('MUREKA_API_KEY')
-global_base_path = os.getenv("MUREKA_MCP_BASE_PATH")
-api_url = os.getenv('MUREKA_API_URL')
-if api_url is None:
-    api_url = "https://api.mureka.ai"
-
-default_time_out = 60.0  # seconds
-time_out_env = os.getenv('TIME_OUT_SECONDS')
-if time_out_env is not None:
-    default_time_out = float(time_out_env)
+from . import client, journal
+from .uploads import upload_file
 
 
-def is_file_writeable(path: Path) -> bool:
-    if path.exists():
-        return os.access(path, os.W_OK)
-    parent_dir = path.parent
-    return os.access(parent_dir, os.W_OK)
+class MurekaServer(FastMCP):
+    async def call_tool(self, name: str, arguments: dict):
+        result = await super().call_tool(name, arguments)
+        # FastMCP serializes dict-returning tools as (text content, structured
+        # content). Preserve both so clients can inspect a failed task's receipt.
+        if isinstance(result, tuple):
+            content, structured = result
+            if structured.get("error_code"):
+                return CallToolResult(content=content, structuredContent=structured, isError=True)
+        return result
 
 
-def make_output_path(
-        output_directory: str | None, base_path: str | None = None
-) -> Path:
-    output_path = None
-    if output_directory is None:
-        output_path = Path.home() / "Desktop"
-    elif not os.path.isabs(output_directory) and base_path:
-        output_path = Path(os.path.expanduser(base_path)) / Path(output_directory)
-    else:
-        output_path = Path(os.path.expanduser(output_directory))
-    if not is_file_writeable(output_path):
-        raise Exception(f"Directory ({output_path}) is not writeable")
-    output_path.mkdir(parents=True, exist_ok=True)
-    return output_path
+mcp = MurekaServer("Mureka")
+mcp.tool()(upload_file)
+
+SongModel = Literal["auto", "mureka-7.6", "mureka-o2", "mureka-8", "mureka-9", "mureka-9.5"]
+InstrumentalModel = Literal["auto", "mureka-7.6", "mureka-8", "mureka-9", "mureka-9.5"]
+TaskKind = Literal["song", "prompt_song", "instrumental", "soundtrack", "remix", "extend"]
+Count = Annotated[int, Field(ge=1, le=3)]
+Duration = Annotated[int, Field(ge=120, le=300)]
+Style = Literal["pop", "rock", "jazz", "r&b", "edm", "ambient", "folk", "latin", "k-pop", "j-pop", "house", "gospel", "lo-fi"]
 
 
-def extract_filename_from_url(url):
-    # 解析URL
-    parsed_url = urlparse(url)
-    # 获取路径的最后一个部分，即文件名
-    filename = parsed_url.path.split('/')[-1]
-    return filename
+def _payload(**fields) -> dict:
+    return {name: value for name, value in fields.items() if value is not None}
 
 
-def check_audio_file(path: Path) -> bool:
-    audio_extensions = {
-        ".wav",
-        ".mp3",
-        ".m4a",
-        ".aac",
-        ".ogg",
-        ".flac",
-        ".mp4",
-        ".avi",
-        ".mov",
-        ".wmv",
-    }
-    return path.suffix.lower() in audio_extensions
+def _one_source(*sources: str | None) -> bool:
+    supplied = [value for value in sources if value is not None]
+    return len(supplied) == 1 and bool(supplied[0].strip())
 
 
-def handle_input_file(file_path: str, audio_content_check: bool = True) -> Path:
-    if not os.path.isabs(file_path) and not os.environ.get("ELEVENLABS_MCP_BASE_PATH"):
-        raise Exception(
-            "File path must be an absolute path if ELEVENLABS_MCP_BASE_PATH is not set"
-        )
-    path = Path(file_path)
-    if not path.exists() and path.parent.exists():
-        raise Exception(f"File ({path}) does not exist")
-    elif not path.exists():
-        raise Exception(f"File ({path}) does not exist")
-    elif not path.is_file():
-        raise Exception(f"File ({path}) is not a file")
+def _invalid(detail: str) -> dict:
+    return client.error_result("invalid_input", detail)
 
-    if audio_content_check and not check_audio_file(path):
-        raise Exception(f"File ({path}) is not an audio or video file")
+
+def _web_url(value) -> bool:
+    if not isinstance(value, str):
+        return False
+    try:
+        url = urlsplit(value)
+        return url.scheme in {"http", "https"} and bool(url.hostname) and url.username is None
+    except ValueError:
+        return False
+
+
+def _local_path(value: str) -> Path:
+    path = Path(value).expanduser()
+    base = os.getenv("MUREKA_MCP_BASE_PATH")
+    return Path(base).expanduser() / path if base and not path.is_absolute() else path
+
+
+def _output_directory(value: str | None) -> Path:
+    path = _local_path(value) if value else Path.home() / "Desktop"
+    path.mkdir(parents=True, exist_ok=True)
+    if not path.is_dir() or not os.access(path, os.W_OK):
+        raise OSError("Output directory is not writable")
     return path
 
 
-@mcp.tool(
-    description="""Generate lyrics with a given prompt then return the title and lyrics text to the client directly.
-    
- ⚠️ COST WARNING: This tool makes an API call to mureka.ai which may incur costs. Only use when explicitly requested by the user.
- 
-    Args:
-        prompt (str): The prompt to generate lyrics for song
-        
-    Returns:
-        The title and lyrics of song.
-    """
-)
-async def generate_lyrics(prompt: str) -> dict:
-    try:
-        if not api_key:
-            raise Exception("Can not found API key.")
-        if prompt == "":
-            raise Exception("Prompt text is required.")
-        # call mureka API
-        url = f"{api_url}/v1/lyrics/generate"
-
-        # set request parameters
-        # for more parameter information, please refer to:https://platform.mureka.cn/docs/api/operations/post-v1-lyrics-generate.html
-        headers = {'Authorization': 'Bearer {}'.format(api_key),
-                   'Content-Type': 'application/json'}
-        params = {'prompt': prompt}
-
-        async with httpx.AsyncClient(timeout=None) as client:
-            response = await client.post(url, json=params, headers=headers)
+async def _download(http: httpx.AsyncClient, url: str, directory: Path) -> str:
+    if not _web_url(url):
+        raise ValueError("Unsupported result URL")
+    raw_name = unquote(urlsplit(url).path.split("/")[-1])
+    name = re.sub(r"[^\w. -]", "_", raw_name).strip(". ")[:160] or "audio.mp3"
+    # Only expose a completed file. Exclusive linking avoids overwriting another
+    # download or a pre-existing user file with the same name.
+    with tempfile.NamedTemporaryFile(dir=directory) as temporary:
+        async with http.stream("GET", url) as response:
             response.raise_for_status()
-            result = response.json()
-
-        result_lyrics = result.get("lyrics", "")
-        result_title = result.get("title", "")
-        return {"lyrics": result_lyrics, "title": result_title}
-    except httpx.HTTPError as e:
-        raise Exception(f"HTTP request failed: {str(e)}") from e
-    except KeyError as e:
-        raise Exception(f"Failed to parse response: {str(e)}") from e
-
-
-@mcp.tool(
-    description="""Generate song based on the lyrics text and save the output audio file to a given directory.
-    Directory is optional, if not provided, the output file will be saved to $HOME/Desktop.
-    
-    ⚠️ COST WARNING: This tool makes an API call to mureka.ai which may incur costs. Only use when explicitly requested by the user.
-    
-    Args:
-        lyrics (str): The lyrics to generate song
-        prompt (str, optional): Control song generation by inputting a prompt.For example:r&b, slow, passionate, male vocal.
-        output_directory (str, optional): Directory where files should be saved.
-            Defaults to $HOME/Desktop if not provided.
-    
-    Returns:
-        The output file and name of song generated.
-    """
-)
-async def generate_song(lyrics: str, prompt: str = "", output_directory: str | None = None) -> \
-        list[TextContent]:
-    try:
-        if not api_key:
-            raise Exception("Can not found API key.")
-        if lyrics == "":
-            raise Exception("lyrics text is required.")
-        model: str = "auto"
-        output_path = make_output_path(output_directory, global_base_path)
-        # call mureka API
-        url = f"{api_url}/v1/song/generate"
-
-        # set request parameters
-        # for more parameter information, please refer to:https://platform.mureka.ai/docs/api/operations/post-v1-song-generate.html
-        headers = {'Authorization': 'Bearer {}'.format(api_key),
-                   'Content-Type': 'application/json'}
-        params = {'lyrics': lyrics,
-                  'model': model,
-                  'prompt': prompt}
-
-        async with httpx.AsyncClient() as client:
-            response = await client.post(url, json=params, headers=headers)
-            response.raise_for_status()
-            result = response.json()
-
-        # parse result, pick up task id to query task result
-        task_id = result.get("id", "")
-        if len(task_id) == 0:
-            raise Exception(f"generate song failed")
-
-        current_timestamp = datetime.now().timestamp()
+            async for chunk in response.aiter_bytes():
+                temporary.write(chunk)
+        temporary.flush()
+        path = directory / name
+        index = 1
         while True:
-            if (datetime.now().timestamp() - current_timestamp) > default_time_out:
-                raise Exception(f"generate song time out {default_time_out} seconds")
-            song_urls, status = await query_song_task(task_id)
-            if status == "failed" or status == "cancelled" or status == "timeouted":
-                raise Exception(f"generate song:{status}")
-            elif status == "succeeded":
-                break
-            else:
-                time.sleep(1)
-        # downloads songs
-        output_path.parent.mkdir(parents=True, exist_ok=True)
-        save_path_group = []
-        for song_url_item in song_urls:
-            filename = extract_filename_from_url(song_url_item)
-            response = requests.get(song_url_item)
-            if response.status_code == 200:
-                song_bytes = response.content
-            else:
-                raise Exception(f"generate song failed! Can't download songs")
-            save_path = output_path / filename
-            with open(save_path, "wb") as f:
-                f.write(song_bytes)
-            save_path_group.append(save_path)
-
-        return [TextContent(
-            type="text",
-            text=f"Success. File saved as: {save_path}",
-        ) for save_path in save_path_group]
-    except httpx.HTTPError as e:
-        raise Exception(f"HTTP request failed: {str(e)}") from e
-    except KeyError as e:
-        raise Exception(f"Failed to parse response: {str(e)}") from e
+            try:
+                os.link(temporary.name, path)
+                return str(path.absolute())
+            except FileExistsError:
+                index += 1
+                path = directory / f"{Path(name).stem}-{index}{Path(name).suffix}"
 
 
-async def query_song_task(task_id: str) -> ([], str):
+async def _save_audio(result: dict, directory: Path) -> dict:
+    if result.get("status") != "succeeded" or result.get("error_code"):
+        return result
+    result["files"] = []
     try:
-        url = f"{api_url}/v1/song/query/{task_id}"
-        headers = {'Authorization': 'Bearer {}'.format(api_key)}
-        async with httpx.AsyncClient() as client:
-            response = await client.get(url, headers=headers)
-            response.raise_for_status()
-            result = response.json()
-
-        status = result.get("status", "failed")
-        if status == "succeeded":
-            # pick songs url
-            ret_songs_list = []
-            choices_list = result.get("choices", [])
-            for choice in choices_list:
-                song_url = choice.get("url", "")
-                if len(song_url) > 0:
-                    ret_songs_list.append(song_url)
-            if len(ret_songs_list) == 0:
-                return [], "failed"
-            return ret_songs_list, status
-        else:
-            return [], status
-    except httpx.HTTPError as e:
-        raise Exception(f"HTTP request failed: {str(e)}") from e
-    except KeyError as e:
-        raise Exception(f"Failed to parse response: {str(e)}") from e
+        # The result URL is a media resource. Never forward the account's API headers.
+        async with httpx.AsyncClient(timeout=30, follow_redirects=True) as http:
+            for url in result["result_urls"]:
+                result["files"].append(await _download(http, url, directory))
+    except (httpx.HTTPError, OSError, ValueError):
+        result["download_error"] = "Audio could not be saved. Use the result URLs or query the same task ID."
+    return result
 
 
-async def query_instrumental_task(task_id: str) -> ([], str):
+async def _generate_audio(path: str, payload: dict, capability: str,
+                          wait: bool, output_directory: str | None) -> dict:
+    if not wait:
+        return await client.submit_task(path, payload, capability, wait=False)
     try:
-        url = f"{api_url}/v1/instrumental/query/{task_id}"
-        headers = {'Authorization': 'Bearer {}'.format(api_key)}
-        async with httpx.AsyncClient() as client:
-            response = await client.get(url, headers=headers)
-            response.raise_for_status()
-            result = response.json()
-
-        status = result.get("status", "failed")
-        if status == "succeeded":
-            # pick songs url
-            ret_songs_list = []
-            choices_list = result.get("choices", [])
-            for choice in choices_list:
-                song_url = choice.get("url", "")
-                if len(song_url) > 0:
-                    ret_songs_list.append(song_url)
-            if len(ret_songs_list) == 0:
-                return [], "failed"
-            return ret_songs_list, status
-        else:
-            return [], status
-    except httpx.HTTPError as e:
-        raise Exception(f"HTTP request failed: {str(e)}") from e
-    except KeyError as e:
-        raise Exception(f"Failed to parse response: {str(e)}") from e
+        directory = _output_directory(output_directory)
+    except (OSError, RuntimeError, ValueError):
+        return _invalid("Choose a writable output_directory for saved audio.")
+    result = await client.submit_task(path, payload, capability, wait=True)
+    return await _save_audio(result, directory)
 
 
-@mcp.tool(
-    description="""Generate background music(instrumental) based on the prompt text and save the output audio file to a given directory.
-    Directory is optional, if not provided, the output file will be saved to $HOME/Desktop.
-    
-    ⚠️ COST WARNING: This tool makes an API call to mureka.ai which may incur costs. Only use when explicitly requested by the user.
-    
-    Args:
-        prompt (str, optional): Control music generation by inputting a prompt.For example:r&b, slow, passionate, male vocal.
-        output_directory (str, optional): Directory where files should be saved.
-            Defaults to $HOME/Desktop if not provided.
-            
-    Returns:
-        The output file and name of background music(instrumental) generated.
+@mcp.tool()
+async def generate_lyrics(prompt: str) -> dict[str, Any]:
+    """Generate a title and lyrics from a prompt in one paid API call."""
+    if not prompt.strip():
+        return _invalid("Provide a nonempty lyrics prompt.")
+    result = await client.request_result("/v1/lyrics/generate", {"prompt": prompt}, "lyrics")
+    if not result.get("error_code") and not result.get("lyrics"):
+        return client.error_result("technical_failure", "No lyrics returned. Check your account before retrying.")
+    return result
+
+
+@mcp.tool()
+async def generate_song(lyrics: str, prompt: str = "", output_directory: str | None = None,
+                        model: SongModel = "auto", wait: bool = True,
+                        n: Count | None = None, duration: Duration | None = None) -> dict[str, Any]:
+    """Generate a song from supplied lyrics. Each output is billable (set n=1 for one, API default 2, max 3).
+    Duration in seconds requires V9.5. By default wait and save audio to output_directory
+    or Desktop. Use wait=false for an immediate receipt. Resume with query_task.
     """
-)
-async def generate_instrumental(prompt: str = "", output_directory: str | None = None) -> list[TextContent]:
+    if not lyrics.strip() or len(lyrics) > 5000 or len(prompt) > 1024:
+        return _invalid("Provide lyrics (1–5000 characters) and a style prompt of at most 1024 characters.")
+    if duration is not None and model not in {"auto", "mureka-9.5"}:
+        return _invalid("A target duration requires mureka-9.5.")
+    payload = _payload(lyrics=lyrics, prompt=prompt, model=model, n=n, duration=duration)
+    return await _generate_audio("/v1/song/generate", payload, "song", wait, output_directory)
+
+
+@mcp.tool()
+async def generate_song_from_prompt(prompt: str, model: SongModel = "mureka-9.5", wait: bool = True,
+                                    styles: list[Style] | None = None, n: Count | None = None,
+                                    duration: Duration | None = None) -> dict[str, Any]:
+    """Generate a song directly from a creative prompt in one paid operation.
+    Each output is billable (set n=1 for one, API default 2, max 3). Duration in seconds requires V9.5.
+    Returns a task receipt and, when complete, audio URLs.
+    """
+    if not prompt.strip() or len(prompt) > 2000:
+        return _invalid("Provide a song prompt of 1–2000 characters.")
+    if duration is not None and model not in {"auto", "mureka-9.5"}:
+        return _invalid("A target duration requires mureka-9.5.")
+    payload = _payload(prompt=prompt, styles=styles, model=model, n=n, duration=duration)
+    return await client.submit_task("/v1/song/easy-generate", payload, "prompt_song", wait=wait)
+
+
+@mcp.tool()
+async def generate_instrumental(prompt: str = "", output_directory: str | None = None,
+                                model: InstrumentalModel = "auto", wait: bool = True,
+                                n: Count | None = None, duration: Duration | None = None) -> dict[str, Any]:
+    """Generate instrumental music from a style prompt. Each output is billable (set n=1 for one, API default 2, max 3).
+    Duration in seconds requires V9.5. By default wait and save audio to output_directory
+    or Desktop. Use wait=false for an immediate receipt. Resume with query_task.
+    """
+    if not prompt.strip() or len(prompt) > 1024:
+        return _invalid("Provide an instrumental prompt of 1–1024 characters.")
+    if duration is not None and model not in {"auto", "mureka-9.5"}:
+        return _invalid("A target duration requires mureka-9.5.")
+    payload = _payload(prompt=prompt, model=model, n=n, duration=duration)
+    return await _generate_audio("/v1/instrumental/generate", payload, "instrumental", wait, output_directory)
+
+
+@mcp.tool()
+async def generate_soundtrack(image_id: str | None = None, video_id: str | None = None,
+                              prompt: str = "", model: InstrumentalModel = "auto", wait: bool = True,
+                              n: Count | None = None, audio_start: int | None = None,
+                              audio_end: int | None = None) -> dict[str, Any]:
+    """Score one uploaded image or video (upload purpose soundtrack). Each output is billable
+    (set n=1 for one, API default 2, max 3). Optional audio_start/end are in milliseconds, minimum segment 3 s.
+    Returns a task receipt and final URLs.
+    """
+    if not _one_source(image_id, video_id):
+        return _invalid("Supply exactly one soundtrack image_id or video_id.")
+    if len(prompt) > 1024:
+        return _invalid("The soundtrack prompt must be at most 1024 characters.")
+    if audio_start is not None and audio_start < 0:
+        return _invalid("audio_start must be nonnegative.")
+    if audio_end is not None and audio_end - (audio_start or 0) < 3000:
+        return _invalid("Provide a soundtrack segment of at least 3000 milliseconds.")
+    payload = _payload(image_id=image_id, video_id=video_id, model=model, prompt=prompt, n=n,
+                       audio_start=audio_start, audio_end=audio_end)
+    return await client.submit_task("/v1/soundtrack/generate", payload, "soundtrack", wait=wait)
+
+
+@mcp.tool()
+async def stem_song(url: str,
+                    model: Literal["audio-separation-1", "audio-separation-2", "audio-separation-3"] = "audio-separation-1") -> dict[str, Any]:
+    """Separate an MP3/M4A URL into stems in one paid operation. Model 1 offers up to 5 WAV
+    stems, model 2 up to 12 stems, model 3 vocals and accompaniment. Models 2 and 3 also
+    support MIDI. Return the WAV archive and MIDI archive when supplied by the API.
+    """
+    if not _web_url(url) and not url.startswith("data:audio/"):
+        return _invalid("Supply an HTTP(S) MP3/M4A URL or a base64 audio data URL.")
+    result = await client.request_result("/v1/song/stem", {"url": url, "model": model}, "stem")
+    if not result.get("error_code") and not _web_url(result.get("zip_url")):
+        return client.error_result("technical_failure", "No stem archive returned. Check your account before retrying.")
+    return result
+
+
+@mcp.tool()
+async def transcribe_song(song_id: str | None = None, upload_audio_id: str | None = None,
+                          url: str | None = None, title: str | None = None) -> dict[str, Any]:
+    """Transcribe a song to a MusicXML/PDF score and timed lyrics in a ZIP, in one paid call.
+    Provide one recent song ID (last month), audio-purpose upload ID or MP3/WAV/M4A URL.
+    URL input must be 10 s–10 min, up to 100 MB. Best for steady-tempo solo vocals.
+    """
+    if not _one_source(song_id, upload_audio_id, url):
+        return _invalid("Supply exactly one song_id, upload_audio_id or url.")
+    if url is not None and not _web_url(url):
+        return _invalid("Supply an HTTP(S) audio URL.")
+    if title is not None and len(title) > 50:
+        return _invalid("The transcription title must be at most 50 characters.")
+    payload = _payload(song_id=song_id, upload_audio_id=upload_audio_id, url=url, title=title)
+    result = await client.request_result("/v1/song/transcribe", payload, "transcribe")
+    if not result.get("error_code") and not _web_url(result.get("zip_url")):
+        return client.error_result("technical_failure", "No score archive returned. Check your account before retrying.")
+    return result
+
+
+@mcp.tool()
+async def remix_song(prompt: str, song_id: str | None = None, upload_audio_id: str | None = None,
+                     model: Literal["mureka-8", "mureka-9.5"] = "mureka-9.5",
+                     lyrics: str | None = None, wait: bool = True, n: Count | None = None) -> dict[str, Any]:
+    """Remix one recent song ID (last month) or remix-purpose upload ID based on a prompt.
+    V9.5 supports isolated vocals or accompaniment and instrumental inputs (10–480 s).
+    V8 accepts full songs (10–350 s). Each output is billable (set n=1 for one, API default 2, max 3).
+    Returns a task receipt and final audio URLs.
+    """
+    if not _one_source(song_id, upload_audio_id):
+        return _invalid("Supply exactly one song_id or remix-purpose upload_audio_id.")
+    if not prompt.strip() or len(prompt) > 1024 or (lyrics is not None and len(lyrics) > 5000):
+        return _invalid("Provide a remix prompt (1–1024 characters) and up to 5000 characters of lyrics.")
+    payload = _payload(prompt=prompt, song_id=song_id, upload_audio_id=upload_audio_id,
+                       lyrics=lyrics, model=model, n=n)
+    return await client.submit_task("/v1/song/remix", payload, "remix", wait=wait)
+
+
+@mcp.tool()
+async def extend_song(lyrics: str, extend_at: int, song_id: str | None = None, upload_audio_id: str | None = None,
+                      model: Literal["mureka-7.6", "mureka-8"] = "mureka-7.6",
+                      extend_type: Literal["head", "tail"] | None = None, wait: bool = True) -> dict[str, Any]:
+    """Extend a recent song (last month) or audio-purpose upload using new lyrics, in one paid call.
+    extend_at is milliseconds. V7.6 supports tail extension at 8000–420000 ms.
+    V8 requires an explicit head or tail direction. Returns a task receipt and final audio URLs.
+    """
+    if not _one_source(song_id, upload_audio_id):
+        return _invalid("Supply exactly one song_id or audio-purpose upload_audio_id.")
+    if not lyrics.strip() or len(lyrics) > 3000 or extend_at < 0:
+        return _invalid("Supply 1–3000 characters of lyrics and a nonnegative extend_at in milliseconds.")
+    if model == "mureka-7.6" and (not 8000 <= extend_at <= 420000 or extend_type == "head"):
+        return _invalid("V7.6 supports tail extension at 8000–420000 milliseconds.")
+    if model == "mureka-8" and extend_type is None:
+        return _invalid("Specify extend_type (head or tail) for V8.")
+    payload = _payload(lyrics=lyrics, extend_at=extend_at, song_id=song_id, upload_audio_id=upload_audio_id,
+                       model=model, extend_type=extend_type)
+    return await client.submit_task("/v1/song/extend", payload, "extend", wait=wait)
+
+
+@mcp.tool()
+async def query_task(task_id: str, capability: TaskKind = "song", wait: bool = False,
+                     output_directory: str | None = None) -> dict[str, Any]:
+    """Check an existing task using the current key. Copy task_id and capability from its receipt.
+    Use wait=true to poll the same task. Returns status, error or audio URLs. Set output_directory
+    to download completed audio. Reading a task never submits or charges for another generation.
+    """
+    result = await client.query_task(task_id, capability, wait=wait)
+    if output_directory is None or result.get("status") != "succeeded":
+        return result
     try:
-        if not api_key:
-            raise Exception("Can not found API key.")
-        if len(prompt) == 0:
-            raise Exception("Prompt is needed.For example:r&b, slow, passionate, male vocal")
-        model: str = "auto"  # model: The model to use. Use auto to select the latest model.Valid values:auto,
-        # mureka-5.5 or mureka-6.
-        output_path = make_output_path(output_directory, global_base_path)
-        # call mureka API
-        url = f"{api_url}/v1/instrumental/generate"
-
-        # set request parameters
-        # for more parameter information, please refer to:https://platform.mureka.ai/docs/api/operations/post-v1-instrumental-generate.html
-        headers = {'Authorization': 'Bearer {}'.format(api_key),
-                   'Content-Type': 'application/json'}
-        params = {'model': model,
-                  'prompt': prompt}
-
-        async with httpx.AsyncClient() as client:
-            response = await client.post(url, json=params, headers=headers)
-            response.raise_for_status()
-            result = response.json()
-
-        # parse result, pick up task id to query task result
-        task_id = result.get("id", "")
-        if len(task_id) == 0:
-            raise Exception(f"generate instrumental failed")
-
-        current_timestamp = datetime.now().timestamp()
-        while True:
-            if (datetime.now().timestamp() - current_timestamp) > default_time_out:
-                raise Exception(f"generate instrumental time out {default_time_out} seconds")
-            song_urls, status = await query_instrumental_task(task_id)
-            if status == "failed" or status == "cancelled" or status == "timeouted":
-                raise Exception(f"generate instrumental:{status}")
-            elif status == "succeeded":
-                break
-            else:
-                time.sleep(1)
-        # downloads songs
-        output_path.parent.mkdir(parents=True, exist_ok=True)
-        save_path_group = []
-        for song_url_item in song_urls:
-            filename = extract_filename_from_url(song_url_item)
-            response = requests.get(song_url_item)
-            if response.status_code == 200:
-                song_bytes = response.content
-            else:
-                raise Exception(f"generate instrumental failed! Can't download songs")
-            save_path = output_path / filename
-            with open(save_path, "wb") as f:
-                f.write(song_bytes)
-            save_path_group.append(save_path)
-
-        return [TextContent(
-            type="text",
-            text=f"Success. File saved as: {save_path}",
-        ) for save_path in save_path_group]
-
-    except httpx.HTTPError as e:
-        raise Exception(f"HTTP request failed: {str(e)}") from e
-    except KeyError as e:
-        raise Exception(f"Failed to parse response: {str(e)}") from e
+        directory = _output_directory(output_directory)
+    except (OSError, RuntimeError, ValueError):
+        return {**result, "download_error": "Choose a writable output_directory or use the result URLs."}
+    return await _save_audio(result, directory)
 
 
-def play(
-        audio: Union[bytes, Iterator[bytes]]
-) -> None:
-    if isinstance(audio, Iterator):
-        audio = b"".join(audio)
-
+@mcp.tool()
+def list_recent_tasks(limit: int = 20) -> dict[str, Any]:
+    """Recover up to 100 recent task IDs for the configured key and endpoint from this computer.
+    Use query_task with a returned ID and capability to fetch the actual remote status.
+    """
+    if not 1 <= limit <= 100:
+        return _invalid("limit must be between 1 and 100.")
     try:
-        import io
-
-        import sounddevice as sd  # type: ignore
-        import soundfile as sf  # type: ignore
-    except ModuleNotFoundError:
-        message = (
-            "`pip install sounddevice soundfile` required when `use_ffmpeg=False` "
-        )
-        raise ValueError(message)
-    sd.play(*sf.read(io.BytesIO(audio)))
-    sd.wait()
+        return {"tasks": journal.recent_tasks(limit)}
+    except (OSError, sqlite3.Error):
+        return client.error_result("technical_failure", "Local task history could not be read.")
 
 
-@mcp.tool(description="Play an audio file. Supports WAV and MP3 formats.")
+@mcp.tool()
+async def check_config() -> dict[str, Any]:
+    """Check the configured API key with a read-only account request. No generation or charge."""
+    return await client.check_config()
+
+
+@mcp.tool()
 def play_audio(input_file_path: str) -> TextContent:
-    file_path = handle_input_file(input_file_path)
-    play(open(file_path, "rb").read())
-    return TextContent(type="text", text=f"Successfully played audio file: {file_path}")
+    """Play a local WAV or MP3 file on the server computer. Requires local audio output."""
+    path = _local_path(input_file_path)
+    if not path.is_file():
+        raise ValueError("Choose an existing local audio file.")
+    import sounddevice as sd
+    import soundfile as sf
+
+    samples, rate = sf.read(path)
+    sd.play(samples, rate)
+    sd.wait()
+    return TextContent(type="text", text=f"Successfully played audio file: {path}")
 
 
 def main():
-    print("Starting MCP server")
-    """Run the MCP server"""
+    """Run the local MCP server over stdio."""
     mcp.run()
 
 

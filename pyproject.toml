@@ -1,12 +1,11 @@
 [project]
 name = "mureka-mcp"
-version = "0.0.13"
-description = "The mcp server of Mureka.ai"
+version = "0.1.0"
+description = "Local MCP server for the Mureka music API"
 authors = [
     { name = "wei.zhang", email = "zhangwei@singularity-ai.com" }
 ]
 readme = "README.md"
-classifiers = []
 keywords = [
     "mureka",
     "mcp",
@@ -19,18 +18,24 @@ keywords = [
 ]
 requires-python = ">=3.10"
 dependencies = [
-    "mcp[cli]>=1.6.0",
+    "mcp>=1.30,<2",
+    "httpx>=0.28,<1",
     "sounddevice==0.5.1",
-    "soundfile==0.13.1",
-    "requests==2.31.0"
+    "soundfile==0.13.1"
 ]
+
+[project.urls]
+Repository = "https://github.com/SkyworkAI/Mureka-mcp"
 
 [project.scripts]
 mureka-mcp = "mureka_mcp.api:main"
 
 [build-system]
-requires = ["setuptools>=45", "wheel"]
+requires = ["setuptools>=61"]
 build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["mureka_mcp"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
