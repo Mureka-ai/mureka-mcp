@@ -1,6 +1,6 @@
 # Mureka MCP
 
-<!-- mcp-name: io.github.skyworkai/mureka-mcp -->
+<!-- mcp-name: io.github.SkyworkAI/mureka-mcp -->
 
 [![PyPI](https://raw.githubusercontent.com/SkyworkAI/Mureka-mcp/refs/heads/master/assets/pypi_mureka.svg)](https://pypi.org/project/mureka-mcp)
 [![Discord](https://raw.githubusercontent.com/SkyworkAI/Mureka-mcp/refs/heads/master/assets/discord_mureka.svg)](https://discord.com/invite/nwu9ANqAf5)
@@ -12,14 +12,14 @@ Use your Mureka API account from Claude Desktop, Cursor or another local MCP cli
 
 Use Python 3.10+ and install uv, which provides `uvx`. Get a key for your own API account. Website membership and Gold apply only to the website. [uv installation](https://docs.astral.sh/uv/getting-started/installation/) · [Mureka API keys](https://platform.mureka.ai/apiKeys) · [Mureka billing FAQ](https://platform.mureka.ai/docs/en/faq.html)
 
-**Claude Desktop**. Open Settings → Developer → Edit Config. Add the `Mureka` entry to the existing `mcpServers` object. For the local candidate, replace the path with the absolute path to this checkout or its locally built wheel. Keep your key in your private client configuration. Fully quit and reopen Claude Desktop. [Claude Desktop configuration](https://modelcontextprotocol.io/docs/develop/connect-local-servers)
+**Claude Desktop**. Open Settings → Developer → Edit Config. Add the `Mureka` entry to the existing `mcpServers` object. Replace the API key placeholder with your Mureka API key. Keep your key in your private client configuration. Fully quit and reopen Claude Desktop. [Claude Desktop configuration](https://modelcontextprotocol.io/docs/develop/connect-local-servers)
 
 ```json
 {
   "mcpServers": {
     "Mureka": {
       "command": "uvx",
-      "args": ["--from", "/absolute/path/to/Mureka-mcp", "mureka-mcp"],
+      "args": ["--from", "mureka-mcp==0.1.0", "mureka-mcp"],
       "env": {
         "MUREKA_API_KEY": "<your-api-key>",
         "MUREKA_CLIENT_TYPE": "claude-desktop"
@@ -29,7 +29,7 @@ Use Python 3.10+ and install uv, which provides `uvx`. Get a key for your own AP
 }
 ```
 
-**Cursor**. Put this entry in `~/.cursor/mcp.json` for your account or `.cursor/mcp.json` for one project. Set the key in the environment that launches Cursor, replace the checkout path, then reload the server and enable its tools. [Cursor configuration](https://cursor.com/docs/mcp)
+**Cursor**. Put this entry in `~/.cursor/mcp.json` for your account or `.cursor/mcp.json` for one project. Set the key in the environment that launches Cursor, then reload the server and enable its tools. [Cursor configuration](https://cursor.com/docs/mcp)
 
 ```json
 {
@@ -37,7 +37,7 @@ Use Python 3.10+ and install uv, which provides `uvx`. Get a key for your own AP
     "Mureka": {
       "type": "stdio",
       "command": "uvx",
-      "args": ["--from", "/absolute/path/to/Mureka-mcp", "mureka-mcp"],
+      "args": ["--from", "mureka-mcp==0.1.0", "mureka-mcp"],
       "env": {
         "MUREKA_API_KEY": "${env:MUREKA_API_KEY}",
         "MUREKA_CLIENT_TYPE": "cursor"
@@ -47,7 +47,7 @@ Use Python 3.10+ and install uv, which provides `uvx`. Get a key for your own AP
 }
 ```
 
-**Upgrading from 0.0.13**. Change only the launch command and arguments of your existing Mureka entry to keep its key, environment overrides and sibling servers. After PyPI publication, pin 0.1.0 with `uvx --from 'mureka-mcp==0.1.0' mureka-mcp` by setting `args` to `["--from", "mureka-mcp==0.1.0", "mureka-mcp"]`. If the client cannot find `uvx`, set `command` to its absolute executable path. [uv tool version selection](https://docs.astral.sh/uv/guides/tools/)
+**Upgrading from 0.0.13**. Change only the launch command and arguments of your existing Mureka entry to keep its key, environment overrides and sibling servers. Pin 0.1.0 with `uvx --from 'mureka-mcp==0.1.0' mureka-mcp` by setting `args` to `["--from", "mureka-mcp==0.1.0", "mureka-mcp"]`. If the client cannot find `uvx`, set `command` to its absolute executable path. [uv tool version selection](https://docs.astral.sh/uv/guides/tools/)
 
 **Self-check**. Open the client's tool list. Ask “Call only `check_config` and show the connection status and package version.” A valid key returns `connected`, “Mureka is connected.” and “Mureka 已连接。” The check reads the billing endpoint once. Installation, tool discovery and configuration checks never create a generation task.
 
@@ -111,13 +111,9 @@ Receipts are stored in `$XDG_STATE_HOME/mureka-mcp/tasks.sqlite3`, defaulting to
 
 For startup errors check Claude Desktop's `~/Library/Logs/Claude/mcp-server-Mureka.log` on macOS or `%APPDATA%\Claude\logs\mcp-server-Mureka.log` on Windows. In Cursor check MCP server status and logs. [Mureka API errors](https://platform.mureka.ai/docs/en/error-codes.html)
 
-## Release and verification
+## Verify a local build
 
-| Item for 0.1.0 | Status |
-| --- | --- |
-| Source checkout / local package | Use the checkout or a locally built wheel for testing. |
-| PyPI distribution | Publication pending. After release, verify a clean install using the exact version pin above. |
-| Official MCP Registry | Submission and listing pending. Match the entry and its PyPI package version to 0.1.0. Candidate metadata is in [server.json](server.json). |
+The [source repository](https://github.com/SkyworkAI/Mureka-mcp) includes the [MCP Registry configuration](https://github.com/SkyworkAI/Mureka-mcp/blob/master/server.json) and the regression suite.
 
 From this checkout, run the regression suite through the installed stdio entry point and build the local distributions:
 
@@ -128,11 +124,9 @@ uv build
 
 The suite supplies its own temporary client homes, keys and loopback API. The build places a wheel and source archive in `dist/`.
 
-Before recommending the release, verify discovery and every tool with an isolated client and mock API. Exercise upgrade from 0.0.13, a pending task across restart, repeated lookups, failed jobs, invalid keys, exhausted credit and concurrency limits. Record Claude Desktop and Cursor versions and actual client results separately. In case of a regression, pause the new-version recommendation and keep access to querying tasks from its new capabilities.
+The Mureka API handles charges and reversals. Check the API account's task and billing records for the final amount. If a charge looks incorrect, keep the task ID for support.
 
-The API handles charging and reversals. Before release, the billing owner should confirm prices, per-call output counts (including extension), debit timing and failed-task reversals by capability. The platform's top-up refund policy covers credit purchases. Use task and billing records to confirm individual task settlements and reversals.
-
-API requests carry `channel=direct`, `integration_type=local_mcp`, client type, package version, capability, and model when supplied. Opt-in local configuration events use `api_agent_connect_success` or `api_agent_connect_fail`. Backend confirmation of header ingestion, internal-test exclusion and the task-to-billing join is pending. Assess completed tasks, distinct API accounts, success rate, completion time by capability/model, and net charges after reversals over full 7- and 28-day windows. Exclude internal test traffic.
+Requests identify the local integration with `channel=direct`, `integration_type=local_mcp`, the client type, package version, capability and model when supplied. Set `MUREKA_LOCAL_TELEMETRY=1` to log configuration checks to local stderr.
 
 ## OpenAI Agents SDK
 
@@ -143,6 +137,6 @@ python -m pip install . openai-agents
 python openapi_agents_example/main.py
 ```
 
-To send an explicit request to an agent, configure `OPENAI_API_KEY` for the agent and `MUREKA_API_KEY` for Mureka, then add `--request "your request"`. This mode uses the model and can call paid Mureka tools. [Example source](openapi_agents_example/main.py)
+To send an explicit request to an agent, configure `OPENAI_API_KEY` for the agent and `MUREKA_API_KEY` for Mureka, then add `--request "your request"`. This mode uses the model and can call paid Mureka tools. [Example source](https://github.com/SkyworkAI/Mureka-mcp/blob/master/openapi_agents_example/main.py)
 
 Audio from the original demo is available to preview. [Sample 1](https://github.com/SkyworkAI/Mureka-mcp/raw/407ad955ab29c61e81b5d374e492ef8b1353c2f3/assets/16567807049729-9pi6MDiVqTavVUdjf54fmW.mp3) · [Sample 2](https://github.com/SkyworkAI/Mureka-mcp/raw/407ad955ab29c61e81b5d374e492ef8b1353c2f3/assets/16567807049729-D7WVCcxp77Prm8b15HSX1G.mp3)

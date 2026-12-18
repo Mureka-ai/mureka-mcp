@@ -1,6 +1,6 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
-  "name": "io.github.skyworkai/mureka-mcp",
+  "name": "io.github.SkyworkAI/mureka-mcp",
   "title": "Mureka",
   "description": "Generate and edit music with the Mureka API, then query tasks and retrieve results.",
   "repository": {
