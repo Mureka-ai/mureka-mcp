@@ -27,8 +27,8 @@ class MockAPI(ThreadingHTTPServer):
         self.unexpected = []
         self.url = f"http://127.0.0.1:{self.server_port}"
 
-    def respond(self, method, path, payload, status=200):
-        self.responses.setdefault((method, path), []).append((status, payload))
+    def respond(self, method, path, payload, status=200, *, headers=None):
+        self.responses.setdefault((method, path), []).append((status, payload, headers or {}))
 
 
 class RequestHandler(BaseHTTPRequestHandler):
@@ -52,7 +52,7 @@ class RequestHandler(BaseHTTPRequestHandler):
             self.server.unexpected.append((self.command, self.path))
             self.send_error(404)
             return
-        status, payload = queue.pop(0)
+        status, payload, headers = queue.pop(0)
         if isinstance(payload, threading.Event):
             payload.set()
             self.server.release_query.wait(timeout=10)
@@ -63,6 +63,8 @@ class RequestHandler(BaseHTTPRequestHandler):
         is_json = not isinstance(payload, bytes)
         data = json.dumps(payload).encode() if is_json else payload
         self.send_response(status)
+        for name, value in headers.items():
+            self.send_header(name, value)
         self.send_header("Content-Type", "application/json" if is_json else "application/octet-stream")
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
@@ -309,6 +311,76 @@ class StdioTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((failed["task_id"], failed["status"]), (ID, "failed"))
             self.assertEqual(failed["error_code"], "moderation_rejected")
             self.assertTrue(failed["message"])
+
+    async def test_failed_generation_without_reason_retains_distinct_support_ids(self):
+        path = f"/v1/instrumental/query/{ID}"
+        self.api.respond("POST", "/v1/instrumental/generate", {
+            "id": ID, "status": "preparing", "trace_id": "submit-1",
+        }, headers={"X-Request-ID": "create-1"})
+        self.api.respond("GET", path, {
+            "id": ID, "status": "failed", "trace_id": "lookup-1", "model": "mureka-9.5",
+        })
+        async with self.server() as session:
+            failed = await self.call(session, "generate_instrumental", {
+                "prompt": "Piano", "n": 1, "model": "mureka-9.5",
+            }, expected_error=True)
+        self.assertEqual((failed["status"], failed["task_id"]), ("failed", ID))
+        self.assertEqual(failed["submission_ids"], {"trace_id": "submit-1", "request_id": "create-1"})
+        self.assertEqual(failed["query_ids"], {"trace_id": "lookup-1"})
+        self.assertIn("未提供原因", failed["message_zh"])
+        self.assertNotIn("resume", failed)
+
+    async def test_server_timeout_ends_polling_and_is_distinct_from_local_wait(self):
+        self.api.respond("GET", QUERY, {
+            "id": ID, "status": "timeouted", "trace_id": "lookup-final",
+            "created_at": 1000, "finished_at": 2803, "model": "mureka-7.6",
+        })
+        async with self.server() as session:
+            ended = await self.call(session, "query_task", {
+                "task_id": ID, "capability": "extend", "wait": True,
+            }, expected_error=True)
+        self.assertEqual((ended["status"], ended["task_id"]), ("timeouted", ID))
+        self.assertIn("服务端超时", ended["message_zh"])
+        self.assertEqual(ended["query_ids"], {"trace_id": "lookup-final"})
+        for key in ("submission_ids", "resume", "wait_timed_out"):
+            self.assertNotIn(key, ended)
+        self.assertEqual([r[:2] for r in self.api.requests], [("GET", QUERY)])
+
+    async def test_submission_500_reports_only_available_safe_ids_without_retry(self):
+        cases = [
+            ("stem_song", "stem", {"url": self.file_url, "model": "audio-separation-2"}),
+            ("transcribe_song", "transcribe", {"song_id": "777"}),
+            ("remix_song", "remix", {"song_id": "777", "prompt": "Jazz", "wait": False}),
+        ]
+        async with self.server() as session:
+            for tool, route, args in cases:
+                self.api.respond("POST", "/v1/song/" + route, {
+                    "error": {"message": "Server failure", "trace_id": "trace-" + route},
+                }, 500, headers={"X-Request-ID": "req-" + route, "Set-Cookie": "secret-cookie"})
+                failed = await self.call(session, tool, args, expected_error=True)
+                self.assertEqual(failed["submission_ids"], {
+                    "trace_id": "trace-" + route, "request_id": "req-" + route,
+                })
+                self.assertEqual((failed["http_status"], failed["submission_state"]), (500, "unknown"))
+                self.assertNotIn("query_ids", failed)
+                self.assertNotIn("secret-cookie", str(failed))
+            self.api.respond("POST", "/v1/song/stem", {"trace_id": KEY}, 500,
+                             headers={"X-Request-ID": "not an identifier"})
+            failed = await self.call(session, "stem_song", {"url": self.file_url}, expected_error=True)
+            self.assertNotIn("submission_ids", failed)
+            self.assertNotIn(KEY, str(failed))
+        self.assertEqual(len(self.api.requests), len(cases) + 1)
+
+    async def test_failed_poll_never_reuses_a_previous_query_trace(self):
+        self.api.respond("POST", "/v1/song/generate", {"id": ID, "status": "queued", "trace_id": "post-1"})
+        self.api.respond("GET", QUERY, {"id": ID, "status": "running", "trace_id": "get-1"})
+        self.api.respond("GET", QUERY, {"error": {"message": "Server error"}}, 500)
+        async with self.server(TIME_OUT_SECONDS="5") as session:
+            result = await self.call(session, "generate_song", {"lyrics": "Verse"}, expected_error=True)
+        self.assertEqual(result["submission_ids"], {"trace_id": "post-1"})
+        self.assertNotIn("query_ids", result)
+        self.assertEqual(result["resume"]["arguments"]["task_id"], ID)
+        self.assertEqual(result["http_status"], 500)
 
     async def test_lost_query_then_restart_and_read_only_recovery(self):
         self.api.respond("POST", "/v1/song/generate", {"id": ID, "status": "preparing"})

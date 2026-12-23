@@ -85,6 +85,22 @@ def _error_reason(body: object) -> str:
     return " ".join(filter(None, parts))
 
 
+def _response_ids(method: str, body: object, headers: httpx.Headers, key: str) -> dict:
+    """Keep only opaque support IDs. A poll and its originating POST have different IDs."""
+    data = body if isinstance(body, dict) else {}
+    error = data.get("error")
+    nested = error if isinstance(error, dict) else {}
+    ids = {}
+    for name, header in (("trace_id", "x-trace-id"), ("request_id", "x-request-id")):
+        for value in (data.get(name), nested.get(name), headers.get(header)):
+            if isinstance(value, str) and _TASK_ID.fullmatch(value) and key not in value:
+                ids[name] = value
+                break
+    if not ids:
+        return {}
+    return {"submission_ids" if method == "POST" else "query_ids": ids}
+
+
 def _metadata() -> dict:
     client_type = os.getenv("MUREKA_CLIENT_TYPE") or "unknown"
     metadata = {
@@ -136,6 +152,7 @@ async def api_request(
         body = response.json()
     except ValueError:
         body = None
+    ids = _response_ids(method, body, response.headers, key)
     if not response.is_success or (isinstance(body, dict) and body.get("error")):
         reason = _error_reason(body) or (response.text[:500] if body is None and response.is_client_error else "")
         code = _classify(response.status_code, reason)
@@ -147,10 +164,16 @@ async def api_request(
             result["submission_state"] = "unknown"
             result["message"] += " Check the account's task history before submitting again."
             result["message_zh"] += " 再次提交前，请先查看账户的任务记录。"
-        return result
+        return {**result, **ids}
     if not isinstance(body, dict):
-        return error_result("submission_unknown" if method == "POST" else "technical_failure",
-                            "Mureka returned an unreadable response.")
+        result = error_result("submission_unknown" if method == "POST" else "technical_failure",
+                              "Mureka returned an unreadable response.")
+        return {**result, **ids}
+    if capability in _SONG_CAPABILITIES or capability == "instrumental":
+        # Only this transport assigns the phase of a response identifier.
+        body.pop("submission_ids", None)
+        body.pop("query_ids", None)
+        body.update(ids)
     return body
 
 
@@ -192,12 +215,23 @@ def _task_result(body: dict, task_id: str, capability: str) -> dict:
     result = {"task_id": task_id, "capability": capability, "status": status}
     if status not in _TERMINAL:
         result["resume"] = {"tool": "query_task", "arguments": {"task_id": task_id, "capability": capability}}
-    for field in ("model", "created_at", "finished_at"):
+    for field in ("model", "created_at", "finished_at", "submission_ids", "query_ids"):
         if field in body:
             result[field] = body[field]
     if status in {"failed", "cancelled", "timeouted"}:
         reason = _error_reason(body)
-        return {**error_result(_classify(0, reason), reason or status), **result}
+        error = error_result(_classify(0, reason), reason or status)
+        if status == "timeouted":
+            error.update(
+                message="The task timed out on the server and has ended. Check the task and billing records before resubmitting.",
+                message_zh="任务已在服务端超时结束。请先用任务号核对任务和扣费记录，避免重复提交。",
+            )
+        elif status == "failed" and not reason:
+            error.update(
+                message="The service reported a failed task without a reason. Give support the task ID to investigate.",
+                message_zh="任务失败，服务端未提供原因。请将任务号提供给技术支持排查。",
+            )
+        return {**error, **result}
     choices = body.get("choices") or []
     if not isinstance(choices, list):
         return {**error_result("technical_failure", "Malformed task choices."), **result}
@@ -231,14 +265,20 @@ def _audio_url(value: object) -> bool:
 async def _query_once(task_id: str, capability: str, previous: dict) -> dict:
     family = "instrumental" if capability == "instrumental" else "song"
     response = await api_request("GET", f"/v1/{family}/query/{quote(task_id, safe='')}", capability)
+    # A new GET supersedes the previous GET, even if this response has no IDs.
+    prior = {k: v for k, v in previous.items() if k != "query_ids"}
+    query_ids = {"query_ids": response["query_ids"]} if "query_ids" in response else {}
     if not response.get("error_code"):
         if response.get("id") is not None and str(response["id"]) != task_id:
             response = error_result("technical_failure", "The response ID differs from the requested task ID.")
         elif not isinstance(response.get("status"), str) or not response["status"]:
             response = error_result("technical_failure", "The query returned no task status.")
         else:
-            return _task_result(response, task_id, capability)
-    return {**previous, **response, "status": previous["status"]}
+            result = _task_result(response, task_id, capability)
+            if "submission_ids" in prior:
+                result["submission_ids"] = prior["submission_ids"]
+            return result
+    return {**prior, **response, **query_ids, "status": previous["status"]}
 
 
 async def _wait(task: dict, seconds: float) -> dict:

@@ -88,6 +88,10 @@ Check exact arguments in the client's tool schema. Stems and transcription retur
 
 Receipts are stored in `$XDG_STATE_HOME/mureka-mcp/tasks.sqlite3`, defaulting to `~/.local/state/mureka-mcp/tasks.sqlite3`. They contain IDs, capabilities and a digest scoped to the API URL and key. Keys, prompts and media are excluded. You can also query a known task ID directly with a key authorized for that task.
 
+When a local wait expires (`wait_timed_out`), use the receipt to query the same task. A server status of `timeouted` means the task has ended. Confirm the billing record before starting another generation.
+
+For support, keep the task ID, time with time zone, tool name and error details. When available, `submission_ids` identifies the original POST and `query_ids` identifies the latest GET. Each can contain a `trace_id` or `request_id`. A later standalone query cannot recover the original submission IDs. Keep credentials and media links private.
+
 ## Configuration and troubleshooting
 
 | Variable | Purpose |
