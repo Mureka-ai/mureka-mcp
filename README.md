@@ -1,10 +1,8 @@
 # Mureka MCP
 
-<!-- mcp-name: io.github.SkyworkAI/mureka-mcp -->
+<!-- mcp-name: io.github.Mureka-ai/mureka-mcp -->
 
-[![PyPI](https://raw.githubusercontent.com/SkyworkAI/Mureka-mcp/refs/heads/master/assets/pypi_mureka.svg)](https://pypi.org/project/mureka-mcp)
-[![Discord](https://raw.githubusercontent.com/SkyworkAI/Mureka-mcp/refs/heads/master/assets/discord_mureka.svg)](https://discord.com/invite/nwu9ANqAf5)
-[![X](https://raw.githubusercontent.com/SkyworkAI/Mureka-mcp/refs/heads/master/assets/x_mureka.svg)](https://x.com/Mureka_AI)
+[PyPI](https://pypi.org/project/mureka-mcp) · [Discord](https://discord.com/invite/nwu9ANqAf5) · [X](https://x.com/Mureka_AI)
 
 Use your Mureka API account from Claude Desktop, Cursor or another local MCP client. Version **0.1.0** adds prompt-to-song, image/video soundtracks, stems, transcription, Remix and song extension. Task IDs let you retrieve work after a disconnect. The four tools from 0.0.13 keep their names and existing call arguments.
 
@@ -117,7 +115,7 @@ For startup errors check Claude Desktop's `~/Library/Logs/Claude/mcp-server-Mure
 
 ## Verify a local build
 
-The [source repository](https://github.com/SkyworkAI/Mureka-mcp) includes the [MCP Registry configuration](https://github.com/SkyworkAI/Mureka-mcp/blob/master/server.json) and the regression suite.
+The [source repository](https://github.com/Mureka-ai/mureka-mcp) includes the [MCP Registry configuration](https://github.com/Mureka-ai/mureka-mcp/blob/main/server.json) and the regression suite.
 
 From this checkout, run the regression suite through the installed stdio entry point and build the local distributions:
 
@@ -141,6 +139,6 @@ python -m pip install . openai-agents
 python openapi_agents_example/main.py
 ```
 
-To send an explicit request to an agent, configure `OPENAI_API_KEY` for the agent and `MUREKA_API_KEY` for Mureka, then add `--request "your request"`. This mode uses the model and can call paid Mureka tools. [Example source](https://github.com/SkyworkAI/Mureka-mcp/blob/master/openapi_agents_example/main.py)
+To send an explicit request to an agent, configure `OPENAI_API_KEY` for the agent and `MUREKA_API_KEY` for Mureka, then add `--request "your request"`. This mode uses the model and can call paid Mureka tools. [Example source](https://github.com/Mureka-ai/mureka-mcp/blob/main/openapi_agents_example/main.py)
 
-Audio from the original demo is available to preview. [Sample 1](https://github.com/SkyworkAI/Mureka-mcp/raw/407ad955ab29c61e81b5d374e492ef8b1353c2f3/assets/16567807049729-9pi6MDiVqTavVUdjf54fmW.mp3) · [Sample 2](https://github.com/SkyworkAI/Mureka-mcp/raw/407ad955ab29c61e81b5d374e492ef8b1353c2f3/assets/16567807049729-D7WVCcxp77Prm8b15HSX1G.mp3)
+Audio from the original demo is available to preview. [Sample 1](https://github.com/Mureka-ai/mureka-mcp/raw/407ad955ab29c61e81b5d374e492ef8b1353c2f3/assets/16567807049729-9pi6MDiVqTavVUdjf54fmW.mp3) · [Sample 2](https://github.com/Mureka-ai/mureka-mcp/raw/407ad955ab29c61e81b5d374e492ef8b1353c2f3/assets/16567807049729-D7WVCcxp77Prm8b15HSX1G.mp3)

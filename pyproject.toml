@@ -25,7 +25,7 @@ dependencies = [
 ]
 
 [project.urls]
-Repository = "https://github.com/SkyworkAI/Mureka-mcp"
+Repository = "https://github.com/Mureka-ai/mureka-mcp"
 
 [project.scripts]
 mureka-mcp = "mureka_mcp.api:main"
