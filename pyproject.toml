@@ -1,34 +1,30 @@
 [project]
 name = "mureka-mcp"
-version = "0.1.0"
-description = "Local MCP server for the Mureka music API"
-authors = [
-    { name = "wei.zhang", email = "zhangwei@singularity-ai.com" }
-]
+version = "1.0.0"
+description = "Official Remote MCP Server for Mureka — connect directly to https://mcp.mureka.ai/mcp (no local install or API key required)"
 readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
 keywords = [
     "mureka",
     "mcp",
+    "model-context-protocol",
     "music",
     "song",
-    "instrumental",
-    "aigc",
+    "stems",
+    "music-video",
     "ai",
-    "generate"
 ]
-requires-python = ">=3.10"
-dependencies = [
-    "mcp>=1.30,<2",
-    "httpx>=0.28,<1",
-    "sounddevice==0.5.1",
-    "soundfile==0.13.1"
-]
+dependencies = []
 
 [project.urls]
-Repository = "https://github.com/Mureka-ai/mureka-mcp"
+Homepage = "https://www.mureka.ai"
+Repository = "https://github.com/Mureka-ai/mcp"
+"MCP Endpoint" = "https://mcp.mureka.ai/mcp"
+Issues = "https://github.com/Mureka-ai/mcp/issues"
 
 [project.scripts]
-mureka-mcp = "mureka_mcp.api:main"
+mureka-mcp = "mureka_mcp:main"
 
 [build-system]
 requires = ["setuptools>=61"]
@@ -36,7 +32,3 @@ build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
 packages = ["mureka_mcp"]
-
-[tool.pytest.ini_options]
-testpaths = ["tests"]
-python_files = ["test_*.py"]
