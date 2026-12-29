@@ -1,144 +1,187 @@
-# Mureka MCP
+<p align="center">
+  <img src="https://raw.githubusercontent.com/Mureka-ai/mcp/main/assets/logo.png" alt="Mureka Logo" width="96" height="96" />
+</p>
 
-<!-- mcp-name: io.github.Mureka-ai/mureka-mcp -->
+<h1 align="center">Mureka MCP Server</h1>
 
-[PyPI](https://pypi.org/project/mureka-mcp) · [Discord](https://discord.com/invite/nwu9ANqAf5) · [X](https://x.com/Mureka_AI)
+<p align="center">
+  <strong>Official Remote Model Context Protocol (MCP) Server for Mureka</strong><br/>
+  Create AI music, remix tracks, split stems, build custom voice characters, and produce music videos directly from your AI assistant.
+</p>
 
-Use your Mureka API account from Claude Desktop, Cursor or another local MCP client. Version **0.1.0** adds prompt-to-song, image/video soundtracks, stems, transcription, Remix and song extension. Task IDs let you retrieve work after a disconnect. The four tools from 0.0.13 keep their names and existing call arguments.
+<p align="center">
+  <a href="https://www.mureka.ai"><img src="https://img.shields.io/badge/Website-mureka.ai-00D4E5?style=flat-square" alt="Website" /></a>
+  <a href="https://registry.modelcontextprotocol.io/v0.1/servers/ai.mureka%2Fmureka/versions"><img src="https://img.shields.io/badge/MCP%20Registry-ai.mureka%2Fmureka-111827?style=flat-square" alt="Official MCP Registry" /></a>
+  <a href="https://glama.ai/mcp/connectors/ai.mureka/mureka"><img src="https://img.shields.io/badge/Glama-Verified%20%26%20Healthy-10B981?style=flat-square" alt="Glama" /></a>
+  <a href="https://github.com/Mureka-ai/mcp/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue?style=flat-square" alt="MIT License" /></a>
+</p>
 
-## Install and connect
+---
 
-Use Python 3.10+ and install uv, which provides `uvx`. Get a key for your own API account. Website membership and Gold apply only to the website. [uv installation](https://docs.astral.sh/uv/getting-started/installation/) · [Mureka API keys](https://platform.mureka.ai/apiKeys) · [Mureka billing FAQ](https://platform.mureka.ai/docs/en/faq.html)
+## Overview
 
-**Claude Desktop**. Open Settings → Developer → Edit Config. Add the `Mureka` entry to the existing `mcpServers` object. Replace the API key placeholder with your Mureka API key. Keep your key in your private client configuration. Fully quit and reopen Claude Desktop. [Claude Desktop configuration](https://modelcontextprotocol.io/docs/develop/connect-local-servers)
+The official Mureka MCP Server (`ai.mureka/mureka`) is now a **hosted remote MCP server** — its canonical repository is [Mureka-ai/mcp](https://github.com/Mureka-ai/mcp).
 
+Connect AI assistants and coding agents—including **ChatGPT**, **Claude**, **Claude Code**, **Codex**, **VS Code / GitHub Copilot**, **Cursor**, and **Gemini**—directly to your Mureka account over **Streamable HTTP** with **OAuth 2.1**.
+
+> [!IMPORTANT]
+> **Hosted Remote Server Only — No Local Install, No API Key Required**
+> - Always connect directly to **`https://mcp.mureka.ai/mcp`** using **Streamable HTTP** and **OAuth 2.1**.
+> - **Do not** install legacy local packages (such as `uvx mureka-mcp`) and **do not** configure `MUREKA_API_KEY`. The hosted remote server supersedes legacy local API-key wrappers with zero local dependencies, automatic OAuth sign-in, and all **30 official tools** (Music, Remix, Stems, Voice Characters, Audio Analysis, and Music Video creation).
+
+- **Official Endpoint**: `https://mcp.mureka.ai/mcp`
+- **Transport**: Streamable HTTP (`streamable-http`)
+- **Authentication**: OAuth 2.1 with PKCE & Dynamic Client Registration (sign in with your Mureka account)
+- **Official Registry ID**: `ai.mureka/mureka`
+
+---
+
+## Quick Setup
+
+### ChatGPT (Web)
+1. Open **Settings → Apps & Connectors** (or **Connectors**) and choose **Add Custom MCP / Connector**.
+2. Set the server URL to:
+   ```text
+   https://mcp.mureka.ai/mcp
+   ```
+3. Complete the Mureka OAuth sign-in flow when prompted.
+
+### Claude (Web & Desktop)
+1. Go to **Settings → Connectors → Add custom connector**.
+2. Enter the Remote MCP server URL:
+   ```text
+   https://mcp.mureka.ai/mcp
+   ```
+3. Click **Connect** and sign in with your Mureka account.
+
+### Claude Code
+```bash
+claude mcp add --transport http mureka https://mcp.mureka.ai/mcp
+```
+
+### Codex CLI
+```bash
+codex mcp add mureka --url https://mcp.mureka.ai/mcp
+```
+
+### VS Code / GitHub Copilot
+Add to your workspace `.vscode/mcp.json` (or user MCP configuration):
 ```json
 {
-  "mcpServers": {
-    "Mureka": {
-      "command": "uvx",
-      "args": ["--from", "mureka-mcp==0.1.0", "mureka-mcp"],
-      "env": {
-        "MUREKA_API_KEY": "<your-api-key>",
-        "MUREKA_CLIENT_TYPE": "claude-desktop"
-      }
+  "servers": {
+    "mureka": {
+      "type": "http",
+      "url": "https://mcp.mureka.ai/mcp"
     }
   }
 }
 ```
 
-**Cursor**. Put this entry in `~/.cursor/mcp.json` for your account or `.cursor/mcp.json` for one project. Set the key in the environment that launches Cursor, then reload the server and enable its tools. [Cursor configuration](https://cursor.com/docs/mcp)
-
+### Cursor
+Add to `~/.cursor/mcp.json`:
 ```json
 {
   "mcpServers": {
-    "Mureka": {
-      "type": "stdio",
-      "command": "uvx",
-      "args": ["--from", "mureka-mcp==0.1.0", "mureka-mcp"],
-      "env": {
-        "MUREKA_API_KEY": "${env:MUREKA_API_KEY}",
-        "MUREKA_CLIENT_TYPE": "cursor"
-      }
+    "mureka": {
+      "url": "https://mcp.mureka.ai/mcp"
     }
   }
 }
 ```
 
-**Upgrading from 0.0.13**. Change only the launch command and arguments of your existing Mureka entry to keep its key, environment overrides and sibling servers. Pin 0.1.0 with `uvx --from 'mureka-mcp==0.1.0' mureka-mcp` by setting `args` to `["--from", "mureka-mcp==0.1.0", "mureka-mcp"]`. If the client cannot find `uvx`, set `command` to its absolute executable path. [uv tool version selection](https://docs.astral.sh/uv/guides/tools/)
-
-**Self-check**. Open the client's tool list. Ask “Call only `check_config` and show the connection status and package version.” A valid key returns `connected`, “Mureka is connected.” and “Mureka 已连接。” The check reads the billing endpoint once. Installation, tool discovery and configuration checks never create a generation task.
-
-## Tools and costs
-
-Choose the tool for the intended input. To score a video, upload it and pass its ID to `generate_soundtrack`. For background music from a description alone, use `generate_instrumental`. Each tool requests its own operation.
-
-The following USD list prices were checked on 2026-11-30. Prices for songs are **per output**. For tools with `n`, the API defaults to two outputs and accepts one to three. Set `n=1` for one output. The rate for `auto` depends on the model selected by the API. Check current terms before submitting paid work. [Mureka pricing](https://platform.mureka.ai/pricing) · [API changelog](https://platform.mureka.ai/docs/en/changelog.html)
-
-| Tool | Input and result | Accepted models and public USD price |
-| --- | --- | --- |
-| `generate_song` | Lyrics and optional style → audio choices (`n`) | Default `auto`. `mureka-9.5` $0.15/song. `mureka-8`, `mureka-9`, `mureka-o2` $0.045. `mureka-7.6` $0.03. |
-| `generate_song_from_prompt` | Description → sung audio choices (`n`), one prompt-to-song request | Default `mureka-9.5` $0.50/song. `mureka-7.6`, `mureka-o2`, `mureka-8`, `mureka-9` $0.30. Also accepts `auto`. |
-| `generate_instrumental` | Description → instrumental audio choices (`n`) | Default `auto`. `mureka-7.6` $0.03/track. `mureka-8`, `mureka-9` $0.045. `mureka-9.5` $0.15. |
-| `generate_soundtrack` | One uploaded `image_id` or `video_id` → soundtrack choices (`n`) | Default `auto`. `mureka-7.6`, `mureka-8`, `mureka-9`, `mureka-9.5` $0.10/song. |
-| `generate_lyrics` | Prompt → one title and full lyric | API-managed lyric model, $0.009/lyric. |
-| `stem_song` | Audio URL → WAV stem archive and, for models 2/3 when available, MIDI archive | `audio-separation-1` (default, up to five stems) $0.06/song. `audio-separation-2` (up to twelve stems) $0.70. `audio-separation-3` (vocal/accompaniment) $0.20. |
-| `transcribe_song` | One song ID, uploaded audio ID or URL → score archive with MusicXML, PDF and timed lyrics JSON | API-managed transcription model, $0.20/song. MIDI archives come from the separate stem operation. |
-| `remix_song` | Style prompt and one song ID or uploaded Remix audio ID → remix choices (`n`) | `mureka-9.5` (default) $0.50/song, `mureka-8` $0.20. |
-| `extend_song` | Continuation lyrics, position in milliseconds and one song ID or uploaded audio ID → extended audio | `mureka-7.6` (default) $0.036/song, `mureka-8` $0.10. The API has no output-count parameter for extension. |
-
-| Supporting tool | Use |
-| --- | --- |
-| `upload_file` | Send one selected local file or HTTP(S) URL to Mureka and get its file ID. Use purpose `soundtrack` for images/video, `remix` for Remix audio, or `audio` for extension/transcription. Direct file uploads are capped at 10 MB. Use URL input for a larger supported soundtrack. |
-| `check_config` | Verify that the configured key can access the account endpoint. |
-| `query_task` | Read the original task by ID and capability. Set `wait=true` to poll that ID for a bounded time. |
-| `list_recent_tasks` | Recover task IDs and capabilities recorded locally for the configured API URL and key. |
-| `play_audio` | Play a local audio file on the machine's audio device. |
-
-Check exact arguments in the client's tool schema. Stems and transcription return archive URLs directly and can be called independently. [File upload](https://platform.mureka.ai/docs/api/operations/post-v1-files-upload.html) · [Stem outputs](https://platform.mureka.ai/docs/api/operations/post-v1-song-stem.html) · [Transcription outputs](https://platform.mureka.ai/docs/api/operations/post-v1-song-transcribe.html)
-
-## Recover a running task
-
-1. For asynchronous tools, set `wait=false` to receive a receipt immediately. Save the returned `task_id` and `capability`. For example, ask “Generate one instrumental with this prompt, use `n=1`, and return the task ID without waiting.”
-2. Call `query_task` with that pair to read the current status. An active task can return “Your task is still running. Check its status before trying again.” / “任务仍在处理中，请先查询状态再重试。” A local wait timeout leaves the submitted job running.
-3. After a disconnect, call `list_recent_tasks`, select the original ID, then call `query_task` again. Each lookup uses the configured account's credentials and creates no new charge. If the connection broke before the server received an ID from the API, check your API account's activity before deciding whether to submit another paid request.
-4. On success, open a URL from `result_urls` or inspect `choices` for individual audio formats. To save on recovery, pass `output_directory` to `query_task`. The original song and instrumental tools continue saving completed audio to the selected directory (default `~/Desktop`) when waiting. Closing the client does not cancel a submitted task. Deleting a downloaded file does not reverse its generation fee.
-
-Receipts are stored in `$XDG_STATE_HOME/mureka-mcp/tasks.sqlite3`, defaulting to `~/.local/state/mureka-mcp/tasks.sqlite3`. They contain IDs, capabilities and a digest scoped to the API URL and key. Keys, prompts and media are excluded. You can also query a known task ID directly with a key authorized for that task.
-
-When a local wait expires (`wait_timed_out`), use the receipt to query the same task. A server status of `timeouted` means the task has ended. Confirm the billing record before starting another generation.
-
-For support, keep the task ID, time with time zone, tool name and error details. When available, `submission_ids` identifies the original POST and `query_ids` identifies the latest GET. Each can contain a `trace_id` or `request_id`. A later standalone query cannot recover the original submission IDs. Keep credentials and media links private.
-
-## Configuration and troubleshooting
-
-| Variable | Purpose |
-| --- | --- |
-| `MUREKA_API_KEY` | Key for the API account that pays for the operation. |
-| `MUREKA_API_URL` | API base URL. Defaults to `https://api.mureka.ai`. Use a local mock and dummy key for testing. |
-| `TIME_OUT_SECONDS` | Local polling window in seconds (default 60). Use a finite nonnegative number. |
-| `MUREKA_MCP_BASE_PATH` | Base directory for relative media paths. |
-| `MUREKA_CLIENT_TYPE` | Client identifier such as `claude-desktop` or `cursor`. Defaults to `unknown`. |
-| `MUREKA_INTERNAL_TEST` | Set to `1` for internal traffic. Adds `X-Mureka-Internal-Test: true` for backend exclusion. |
-| `MUREKA_LOCAL_TELEMETRY` | Set to `1` to log explicit connection-check events to local stderr. Off by default. |
-
-| Condition | Action |
-| --- | --- |
-| Missing / invalid key | Set the key in the server's environment and reload. An invalid key reports “Invalid API key. Check your configuration.” / “API Key 无效，请检查配置。” |
-| Insufficient balance | Top up the API account on the Mureka API platform. |
-| Concurrency / rate limit | Check outstanding tasks and let them finish before starting more work. |
-| Invalid input | Correct the indicated parameters before explicitly starting another operation. |
-| Moderation rejection | Review the rejected content and task reason. |
-| Technical failure / ambiguous submission | Keep the error and any task ID. Query that ID first. With no receipt, check account activity before submitting again. |
-
-For startup errors check Claude Desktop's `~/Library/Logs/Claude/mcp-server-Mureka.log` on macOS or `%APPDATA%\Claude\logs\mcp-server-Mureka.log` on Windows. In Cursor check MCP server status and logs. [Mureka API errors](https://platform.mureka.ai/docs/en/error-codes.html)
-
-## Verify a local build
-
-The [source repository](https://github.com/Mureka-ai/mureka-mcp) includes the [MCP Registry configuration](https://github.com/Mureka-ai/mureka-mcp/blob/main/server.json) and the regression suite.
-
-From this checkout, run the regression suite through the installed stdio entry point and build the local distributions:
-
-```sh
-uv run --locked python -m unittest discover -s tests -v
-uv build
+### Other MCP Clients
+Any client supporting **Streamable HTTP** and **MCP OAuth 2.1** (RFC 9728 / RFC 8414 / Dynamic Client Registration) can connect directly to:
+```text
+https://mcp.mureka.ai/mcp
 ```
 
-The suite supplies its own temporary client homes, keys and loopback API. The build places a wheel and source archive in `dist/`.
+---
 
-The Mureka API handles charges and reversals. Check the API account's task and billing records for the final amount. If a charge looks incorrect, keep the task ID for support.
+## Available Tools (30)
 
-Requests identify the local integration with `channel=direct`, `integration_type=local_mcp`, the client type, package version, capability and model when supplied. Set `MUREKA_LOCAL_TELEMETRY=1` to log configuration checks to local stderr.
+### Music Creation & Editing
+| Tool | Description |
+|---|---|
+| `song-create` | Generate full songs (vocals + lyrics) or instrumentals from prompts, lyrics, reference audio, or voice characters (`dry_run=true` supported for live credit quotes). |
+| `song-extend` | Extend an existing Mureka song seamlessly from a chosen timestamp. |
+| `remix-prepare` | Prepare an owned song or uploaded audio resource for remixing (0 credits). |
+| `song-remix` | Remix an owned song or uploaded audio track into a new style, mood, or arrangement. |
+| `audio-analyze` | Analyze an owned song or uploaded audio resource for genre, mood, BPM, instrumentation, and song structure. |
 
-## OpenAI Agents SDK
+### Stems Separation
+| Tool | Description |
+|---|---|
+| `song-stems-create` | Split an owned song into separate audio stems (vocals, drums, bass, instruments, etc.). |
+| `song-stems-get` | Check stem separation progress and list available stems. |
+| `song-stems-download` | Export direct HTTPS download links for separated stems (MP3 / WAV). |
 
-In a clean Python environment, install the checkout alongside the SDK and run the example from the repository root. Its default action lists MCP tools locally and needs no API keys.
+### Voice Characters
+| Tool | Description |
+|---|---|
+| `characters-list` | Browse or search Mureka Character voices usable with `song-create`. |
+| `character-get` | Fetch full details, bio, and preview audio for a Mureka Character. |
+| `character-prepare` | Step 1 of creating a custom voice character: extract a vocal stem from an uploaded audio file or owned song (0 credits). |
+| `character-create` | Step 2 of creating a custom voice character from a prepared vocal stem (`dry_run=true` supported). |
 
-```sh
-python -m pip install . openai-agents
-python openapi_agents_example/main.py
-```
+### Music Video (MV) Creation
+| Tool | Description |
+|---|---|
+| `mv-upload-create` | Request a presigned upload URL for an MV reference image (`.png`, `.jpg`, `.webp`) or video (`.mp4`, `.mov`). |
+| `mv-upload-complete` | Finalize an MV reference image or video upload. |
+| `mv-image-create` | Generate storyboard frames and still shots for a music video (`dry_run=true` supported). |
+| `mv-video-create` | Render animated video clips from prompts and/or reference frames (`dry_run=true` supported). |
+| `mv-task-get` | Poll status and retrieve rendered asset IDs/URLs for MV image, video, or save tasks. |
+| `mv-save` | Stitch 1–120 generated MV clips with an owned Mureka song soundtrack and save the finished MV to your library (free, 0 credits). |
 
-To send an explicit request to an agent, configure `OPENAI_API_KEY` for the agent and `MUREKA_API_KEY` for Mureka, then add `--request "your request"`. This mode uses the model and can call paid Mureka tools. [Example source](https://github.com/Mureka-ai/mureka-mcp/blob/main/openapi_agents_example/main.py)
+### Library, Uploads & Tasks
+| Tool | Description |
+|---|---|
+| `library-list` | List and search your Mureka song library with cursor pagination. |
+| `song-get` | Fetch full metadata, plain/timed lyrics, and audio URLs for a song. |
+| `song-download` | Export a direct HTTPS download link (MP3 or WAV) for an owned song. |
+| `upload-create` | Request a presigned HTTPS PUT upload URL for a local audio file. |
+| `upload-complete` | Finalize an uploaded audio file into a reusable `resource_id`. |
+| `resource-list` | List your uploaded audio resources. |
+| `task-get` | Check the status and outputs of a song generation, extend, or remix task. |
+| `task-wait` | Wait for an in-flight song generation task to finish and return final results. |
 
-Audio from the original demo is available to preview. [Sample 1](https://github.com/Mureka-ai/mureka-mcp/raw/407ad955ab29c61e81b5d374e492ef8b1353c2f3/assets/16567807049729-9pi6MDiVqTavVUdjf54fmW.mp3) · [Sample 2](https://github.com/Mureka-ai/mureka-mcp/raw/407ad955ab29c61e81b5d374e492ef8b1353c2f3/assets/16567807049729-D7WVCcxp77Prm8b15HSX1G.mp3)
+### Account & Models
+| Tool | Description |
+|---|---|
+| `whoami` | Inspect the authenticated Mureka user profile and granted OAuth scopes. |
+| `models-list` | List available music and MV models with live credit pricing and specifications. |
+| `account-usage` | Check live credit balance (monthly, purchased, daily, and bonus breakdowns) and plan tier. |
+| `account-upgrade` | Get subscription upgrade and credit top-up links with shortfall estimates. |
+
+---
+
+## Example Prompts
+
+- *"Write an upbeat city-pop track about a midnight drive in Tokyo, quote the credits first, then generate it."*
+- *"Analyze my latest song in Mureka for BPM, mood, and instruments, then remix it into an acoustic folk version."*
+- *"Split the stems for my newest track and give me the WAV download link for the vocals."*
+- *"Show me available voice characters with a warm husky tenor voice and generate a ballad using that voice."*
+- *"Create a 4-shot cyberpunk storyboard and video clips synced to my latest track, then save the final MV."*
+
+---
+
+## Authentication & Security
+
+- **OAuth 2.1 + PKCE**: Clients authenticate via standard MCP OAuth discovery (`/.well-known/oauth-protected-resource` and `/.well-known/oauth-authorization-server`).
+- **Granular Scopes**: `profile:read`, `library:read`, `library:write`, `credits:spend`, `download`, `voices:write`, and `offline_access`.
+- **Safe Cost Preview**: Paid generation tools support `dry_run=true` so assistants can quote exact credit costs and check balances before charging.
+- You can revoke connected MCP clients anytime from your Mureka account settings.
+
+---
+
+## Feedback & Issues
+
+Have a bug report, feature request, or integration question?
+- Open an issue in [GitHub Issues](https://github.com/Mureka-ai/mcp/issues).
+- Visit [mureka.ai](https://www.mureka.ai) for account and product documentation.
+
+---
+
+## License
+
+This repository's documentation and metadata are licensed under the [MIT License](https://github.com/Mureka-ai/mcp/blob/main/LICENSE).
